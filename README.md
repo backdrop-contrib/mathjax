@@ -34,29 +34,21 @@ Using a local copy of MathJax (relies on libraries module)
      You may need to create the "libraries" directory first.
      Rename it to "mathjax" (lower case).
 
-Issues
-------
-
-None
 
 Current Maintainer
 ------------------
 
-Roberto Scalas (https://github.com/rscalas/)
+- Seeking maintainers
 
-Original Author
----------------
-Module written by Thomas Julou.
-
-http://drupal.org/user/273952
 
 Credits
 -------
-MathJax: https://www.mathjax.org
+- Former Backdrop Maintainer [Roberto Scalas](https://github.com/rscalas/)
+- Drupal maintainer 2014: [P. Magunia](https://www.drupal.org/u/pmagunia)
+- Drupal maintainer 2013: [cilefen](https://drupal.org/u/cilefen)
+- Original Drupal author [Thomas Julou](http://drupal.org/user/273952)
+- MathJax: https://www.mathjax.org
 
-2013: cilefen https://drupal.org/u/cilefen
-
-2014: P. Magunia (pmagunia) https://www.drupal.org/u/pmagunia
 
 License
 -------
