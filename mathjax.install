@@ -8,13 +8,12 @@
  * Implements hook_uninstall().
  */
 function mathjax_uninstall() {
+  config('mathjax.settings')->delete();
   variable_del('mathjax_config_type');
   variable_del('mathjax_config_string');
   variable_del('mathjax_use_cdn');
   variable_del('mathjax_cdn_url');
-  cache_clear_all('variables', 'cache_bootstrap');
 }
-
 
 /**
  * Implements hook_requirements().
@@ -23,12 +22,32 @@ function mathjax_requirements($phase) {
   $requirements = array();
   $t = get_t();
   if ($phase == 'runtime') {
-    if (!variable_get('mathjax_use_cdn', TRUE)) {
+    if (mathjax_setting('mathjax_use_cdn', TRUE)) {
+      $url = mathjax_setting('mathjax_cdn_url', mathjax_default('cdn url'));
+      $safe_url = mathjax_safe_url($url);
+      if ($safe_url === FALSE || $safe_url !== $url) {
+        $requirements['mathjax_cdn_security'] = array(
+          'title' => $t('MathJax CDN configuration'),
+          'value' => $t('Configuration needs updating'),
+          'description' => $t('Run database updates and save the MathJax settings with an HTTPS MathJax 2.7.9 URL. Unsupported loaders are not loaded. Supported legacy URLs are secured at runtime.'),
+          'severity' => REQUIREMENT_WARNING,
+        );
+      }
+    }
+    else {
       if (!_mathjax_library_present()) {
         $requirements['mathjax_local_libraries'] = array(
           'title' => $t('MathJax'),
           'value' => $t('Missing JavaScript libraries'),
           'description' => $t("MathJax is configured to use local library files but they could not be found. See the README."),
+          'severity' => REQUIREMENT_ERROR,
+        );
+      }
+      if (function_exists('libraries_get_path') && !file_exists(libraries_get_path('mathjax') . '/extensions/Safe.js')) {
+        $requirements['mathjax_safe_library'] = array(
+          'title' => $t('MathJax Safe extension'),
+          'value' => $t('Missing Safe.js'),
+          'description' => $t('Install a complete MathJax 2.7.9 library, including extensions/Safe.js. The local library is not loaded without the Safe extension.'),
           'severity' => REQUIREMENT_ERROR,
         );
       }
@@ -43,6 +62,14 @@ function mathjax_requirements($phase) {
     }
   }
 
+  if ($phase == 'runtime' && mathjax_setting('mathjax_config_type', 0) == 1) {
+    $requirements['mathjax_custom_security'] = array(
+      'title' => $t('MathJax custom configuration'),
+      'value' => $t('Manual security review required'),
+      'description' => $t('The module adds Safe mode after your custom configuration. Review custom startup hooks and other scripts to ensure they do not disable Safe or allow unsafe URLs. The server cannot verify arbitrary JavaScript.'),
+      'severity' => REQUIREMENT_WARNING,
+    );
+  }
   return $requirements;
 }
 
@@ -67,7 +94,7 @@ function _mathjax_library_present() {
  *
  * Removes deprecated configuration variables.
  */
-function mathjax_update_7001() {
+function mathjax_update_1001() {
   variable_del('mathjax_enabled');
   variable_del('mathjax_pages');
   variable_del('mathjax_active_type');
@@ -87,4 +114,30 @@ MathJax.Hub.Config({
 EOD;
     variable_set('mathjax_config_string', $str);
   }
+}
+
+/**
+ * Migrates legacy settings and enables HTTPS CDN loading with Safe.
+ */
+function mathjax_update_1002() {
+  $config = config('mathjax.settings');
+  $defaults = array(
+    'mathjax_use_cdn' => TRUE,
+    'mathjax_cdn_url' => mathjax_default('cdn url'),
+    'mathjax_config_type' => 0,
+    'mathjax_config_string' => mathjax_default('config string'),
+  );
+  foreach ($defaults as $name => $default) {
+    // Preserve native values if the settings form was saved before update.php.
+    if ($config->get($name) === NULL) {
+      $config->set($name, update_variable_get($name, $default));
+    }
+    update_variable_del($name);
+  }
+  $safe_url = mathjax_safe_url($config->get('mathjax_cdn_url'));
+  if ($safe_url !== FALSE) {
+    $config->set('mathjax_cdn_url', $safe_url);
+  }
+  $config->save();
+  return t('MathJax settings have been migrated to Backdrop configuration. Safe mode is added to default, custom, and local configurations. Review the status report for unsupported loaders, missing local libraries, and custom JavaScript that needs manual review.');
 }
