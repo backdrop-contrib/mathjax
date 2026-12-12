@@ -11,8 +11,20 @@ function mathjax_permission() {
   return array(
     'administer mathjax' => array(
       'title' => t('Administer MathJax'),
+      'restrict access' => TRUE,
     ),
   );
+}
+
+/**
+ * Implements hook_config_info().
+ */
+function mathjax_config_info() {
+  $prefixes['mathjax.settings'] = array(
+    'label' => t('MathJax settings'),
+    'group' => t('Configuration'),
+  );
+  return $prefixes;
 }
 
 /**
@@ -44,7 +56,7 @@ function mathjax_menu() {
 function mathjax_default($parameter) {
   switch ($parameter) {
     case 'cdn url':
-      return 'https://cdn.mathjax.org/mathjax/latest/MathJax.js?config=TeX-AMS-MML_HTMLorMML';
+      return 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.9/MathJax.js?config=TeX-AMS-MML_HTMLorMML,Safe';
 
     case 'config string':
       return "
@@ -85,26 +97,28 @@ function mathjax_help($path, $arg) {
  * Implements hook_init().
  */
 function mathjax_init() {
-  if(variable_get('mathjax_config_type', 0) == 0) {
+  if (mathjax_setting('mathjax_config_type', 0) == 0) {
     $config_string = mathjax_default('config string');
   }
   else {
-    $config_string = variable_get('mathjax_config_string', mathjax_default('config string'));
+    $config_string = mathjax_setting('mathjax_config_string', mathjax_default('config string'));
   }
   // Load Mathjax.
   $config = array(
     '#type' => 'markup',
-    '#markup' => '<script type="text/x-mathjax-config">' . $config_string . '</script>',
+    '#markup' => '<script type="text/x-mathjax-config">' . $config_string . mathjax_safe_config() . '</script>',
   );
   backdrop_add_html_head($config, 'mathjax-config');
   backdrop_add_js(backdrop_get_path('module', 'mathjax') . '/mathjax.js');
-  if (variable_get('mathjax_use_cdn', TRUE)) {
-    $cdn_url = variable_get('mathjax_cdn_url', mathjax_default('cdn url'));
-    backdrop_add_js($cdn_url, 'external');
+  if (mathjax_setting('mathjax_use_cdn', TRUE)) {
+    $cdn_url = mathjax_safe_url(mathjax_setting('mathjax_cdn_url', mathjax_default('cdn url')));
+    if ($cdn_url !== FALSE) {
+      backdrop_add_js($cdn_url, 'external');
+    }
   }
   else {
-    if (function_exists('libraries_get_path')) {
-      backdrop_add_js(libraries_get_path('mathjax', TRUE) . '/MathJax.js?config=TeX-AMS-MML_HTMLorMML', 'external');
+    if (function_exists('libraries_get_path') && file_exists(libraries_get_path('mathjax') . '/extensions/Safe.js')) {
+      backdrop_add_js(libraries_get_path('mathjax', TRUE) . '/MathJax.js?config=TeX-AMS-MML_HTMLorMML,Safe', 'external');
     }
   }
 }
@@ -147,6 +161,7 @@ function mathjax_filter_tips($filter, $format, $long = FALSE) {
  * Configure global settings for MathJax.
  */
 function mathjax_global_settings() {
+  $form['#config'] = 'mathjax.settings';
   $form['mathjax']['mathjax_test'] = array(
     '#type' => 'fieldset',
     '#title' => 'MathJax Test',
@@ -158,14 +173,14 @@ function mathjax_global_settings() {
   $form['mathjax']['mathjax_use_cdn'] = array(
     '#type' => 'checkbox',
     '#title' => t('Use MathJax Content Delivery Network (CDN)'),
-    '#default_value' => variable_get('mathjax_use_cdn', TRUE),
-    '#description' => t('Check this box to load MathJax source from MathJax servers (recommended) or from the link you can provide below. If you do not check this box, see the README about configuring a local MathJax source with the libraries module.'),
+    '#default_value' => mathjax_setting('mathjax_use_cdn', TRUE),
+    '#description' => t('Check this box to load MathJax 2 from an HTTPS CDN. If you do not check this box, see the README about configuring a local MathJax source with the libraries module.'),
   );
   $form['mathjax']['mathjax_cdn_url'] = array(
     '#type' => 'textfield',
     '#title' => t('MathJax CDN URL'),
-    '#default_value' => variable_get('mathjax_cdn_url', mathjax_default('cdn url')),
-    '#description' => t("Enter the Mathjax CDN url here or leave it unchanged to use the one provided by <a target='_blank' href='@mathjax-homepage'>www.mathjax.org</a>.", array('@mathjax-homepage' => url('http://www.mathjax.org'))),
+    '#default_value' => mathjax_setting('mathjax_cdn_url', mathjax_default('cdn url')),
+    '#description' => t("Enter an HTTPS URL ending in MathJax.js for MathJax 2.7.9. Safe mode is always enabled. See <a href='@mathjax-homepage'>www.mathjax.org</a>.", array('@mathjax-homepage' => url('http://www.mathjax.org'))),
     '#states' => array(
       'invisible' => array(
         ':input[name="mathjax_use_cdn"]' => array('checked' => FALSE),
@@ -180,7 +195,7 @@ function mathjax_global_settings() {
           array('@textformats' => url('admin/config/content/formats'))),
       1 => t('Custom'),
     ),
-    '#default_value' => variable_get('mathjax_config_type', 0),
+    '#default_value' => mathjax_setting('mathjax_config_type', 0),
   );
   $form['mathjax']['mathjax_note_default'] = array(
     '#type' => 'item',
@@ -203,13 +218,117 @@ function mathjax_global_settings() {
   $form['mathjax']['mathjax_config_string'] = array(
     '#type' => 'textarea',
     '#title' => t('Custom configuration'),
-    '#default_value' => variable_get('mathjax_config_string', mathjax_default('config string')),
-    '#description' => t("Enter a JavaScript configuration string as documented on  <a target='_blank' href='@mathjax-help'>MathJax help</a>. Use with caution as you may introduce JavaScript errors.", array('@mathjax-help' => url('http://docs.mathjax.org/en/latest/'))),
+    '#default_value' => mathjax_setting('mathjax_config_string', mathjax_default('config string')),
+    '#description' => t("Enter a JavaScript configuration string as documented on  <a target='_blank' href='@mathjax-help'>MathJax help</a>. Only trusted administrators may edit this JavaScript. Safe mode is added after this configuration. Custom startup hooks and other scripts must not override it.", array('@mathjax-help' => url('http://docs.mathjax.org/en/latest/'))),
     '#states' => array(
       'invisible' => array(
         ':input[name="mathjax_config_type"]' => array('value' => 0),
       ),
     ),
   );
-  return system_settings_form($form);
+  $form = system_settings_form($form);
+  $form['#validate'][] = 'mathjax_global_settings_validate';
+  return $form;
+}
+
+/**
+ * Adds Safe at the end of configuration without replacing other extensions.
+ *
+ * Applied after stored custom configuration, including existing installations.
+ */
+function mathjax_safe_config() {
+  return <<<'JS'
+
+MathJax.Hub.Register.StartupHook('End Config', function () {
+  var extensions = MathJax.Hub.config.extensions || [];
+  if (extensions.indexOf('Safe.js') === -1) {
+    extensions.push('Safe.js');
+  }
+  MathJax.Hub.config.extensions = extensions;
+  MathJax.Hub.Config({
+    Safe: {
+      allow: {
+        URLs: 'safe',
+        classes: 'safe',
+        cssIDs: 'safe',
+        styles: 'safe',
+        require: 'safe'
+      },
+      safeProtocols: {http: true, https: true, file: false, javascript: false, data: false}
+    }
+  });
+});
+
+JS;
+}
+
+/**
+ * Returns a MathJax 2 HTTPS URL with Safe, or FALSE for unsupported loaders.
+ *
+ * Preserves existing configuration names and other query parameters.
+ */
+function mathjax_safe_url($url) {
+  if (!$url) {
+    return mathjax_default('cdn url');
+  }
+  $parts = parse_url($url);
+  if ($parts === FALSE || empty($parts['host']) || empty($parts['path']) ||
+      basename($parts['path']) !== 'MathJax.js' ||
+      isset($parts['user']) || isset($parts['pass'])) {
+    return FALSE;
+  }
+  // The retired MathJax CDN must no longer be used, including pinned versions.
+  if (strtolower($parts['host']) === 'cdn.mathjax.org') {
+    $base = 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.9/MathJax.js';
+  }
+  else {
+    if (empty($parts['scheme']) || strtolower($parts['scheme']) !== 'https') {
+      return FALSE;
+    }
+    $base = 'https://' . $parts['host'];
+    if (isset($parts['port'])) {
+      $base .= ':' . $parts['port'];
+    }
+    $base .= $parts['path'];
+  }
+  $query = array();
+  if (!empty($parts['query'])) {
+    parse_str($parts['query'], $query);
+  }
+  if (isset($query['config']) && !is_string($query['config'])) {
+    return FALSE;
+  }
+  $configs = !empty($query['config']) ? explode(',', $query['config']) : array();
+  if (!in_array('Safe', $configs, TRUE)) {
+    $configs[] = 'Safe';
+  }
+  $query['config'] = implode(',', $configs);
+  // Leave commas readable, as in MathJax's documented configuration URLs.
+  return $base . '?' . str_replace('%2C', ',', http_build_query($query, '', '&'));
+}
+
+/**
+ * Validates the supported MathJax 2 CDN loader before saving settings.
+ */
+function mathjax_global_settings_validate($form, &$form_state) {
+  if (!empty($form_state['values']['mathjax_use_cdn'])) {
+    $url = mathjax_safe_url(trim($form_state['values']['mathjax_cdn_url']));
+    if ($url === FALSE) {
+      form_set_error('mathjax_cdn_url', t('Use an HTTPS URL ending in MathJax.js for MathJax 2.7.9. MathJax 3 and 4 loaders are not supported by this module.'));
+    }
+    else {
+      $form_state['values']['mathjax_cdn_url'] = $url;
+    }
+  }
+}
+
+/**
+ * Reads native configuration, falling back to legacy settings before update.php.
+ */
+function mathjax_setting($name, $default = NULL) {
+  $value = config_get('mathjax.settings', $name);
+  if ($value !== NULL) {
+    return $value;
+  }
+  return variable_get($name, $default);
 }

@@ -45,7 +45,7 @@ class MathjaxWebTestCase extends BackdropWebTestCase {
     // Initial text on form load.
     $this->backdropGet($path);
     $this->assertRaw(mathjax_default('cdn url'), 'Default CDN URL found.');
-    $this->assertRaw('<script type="text/x-mathjax-config">' . mathjax_default('config string') . '</script>', 'Default configuration string found.');
+    $this->assertRaw('<script type="text/x-mathjax-config">' . mathjax_default('config string') . mathjax_safe_config() . '</script>', 'Default configuration string found.');
   }
 
   /**
@@ -58,7 +58,7 @@ class MathjaxWebTestCase extends BackdropWebTestCase {
     $this->assertTitle('MathJax | Backdrop', 'Page title set.');
     $this->assertText('MathJax CDN URL');
     $this->assertFieldByName('mathjax_cdn_url', mathjax_default('cdn url'), 'Default CDN config string found.');
-    $this->assertText('Enter the Mathjax CDN url here or leave it unchanged to use the one provided by www.mathjax.org.');
+    $this->assertText('Safe mode is always enabled.');
     $this->assertText('Configuration Type');
     $this->assertFieldByName('mathjax_config_type', 0);
 
@@ -78,7 +78,7 @@ class MathjaxWebTestCase extends BackdropWebTestCase {
 
     $this->backdropPost($path, $edit, t('Save configuration'));
     $this->assertText('Enter a JavaScript configuration string as documented');
-    $this->assertRaw('<script type="text/x-mathjax-config">' . $custom . '</script>', 'Custom configuration string found.');
+    $this->assertRaw('<script type="text/x-mathjax-config">' . $custom . mathjax_safe_config() . '</script>', 'Custom configuration string found.');
 
   }
 
@@ -112,6 +112,46 @@ class MathjaxWebTestCase extends BackdropWebTestCase {
     // Ensure that MathJax appears at the bottom of the filter list.
     $result = $this->xpath("//table[@id='filter-order']/tbody/tr[last()]/td[1]");
     $this->assertEqual($result[0]->__toString(), 'MathJax');
+  }
+
+  /**
+   * Tests CDN migration, preservation, validation, and idempotence.
+   */
+  public function testSafeUrls() {
+    $legacy = 'https://cdn.mathjax.org/mathjax/latest/MathJax.js?config=TeX-AMS-MML_HTMLorMML';
+    $this->assertEqual(mathjax_safe_url($legacy), mathjax_default('cdn url'));
+    $this->assertEqual(mathjax_safe_url(mathjax_default('cdn url')), mathjax_default('cdn url'));
+    $custom = 'https://example.org/MathJax.js?config=TeX-AMS_HTML&locale=it';
+    $safe = mathjax_safe_url($custom);
+    $this->assertTrue(strpos($safe, 'config=TeX-AMS_HTML,Safe') !== FALSE);
+    $this->assertTrue(strpos($safe, 'locale=it') !== FALSE);
+    $this->assertEqual(mathjax_safe_url($safe), $safe);
+    $this->assertIdentical(mathjax_safe_url('http://example.org/MathJax.js'), FALSE);
+    $this->assertIdentical(mathjax_safe_url('https://example.org/tex-mml-chtml.js'), FALSE);
+    $this->assertIdentical(mathjax_safe_url('https://example.org/MathJax.js?config[]=Safe'), FALSE);
+  }
+
+  /**
+   * Tests migration of legacy settings without discarding custom JavaScript.
+   */
+  public function testSettingsMigration() {
+    module_load_include('install', 'mathjax');
+    require_once BACKDROP_ROOT . '/core/includes/update.inc';
+    config('mathjax.settings')->delete();
+    $custom = "MathJax.Hub.Config({extensions: ['tex2jax.js', 'TeX/cancel.js']});";
+    variable_set('mathjax_config_type', 1);
+    variable_set('mathjax_config_string', $custom);
+    variable_set('mathjax_use_cdn', FALSE);
+    variable_set('mathjax_cdn_url', 'https://cdn.mathjax.org/mathjax/latest/MathJax.js?config=TeX-AMS_HTML');
+    mathjax_update_7002();
+    $this->assertIdentical(config_get('mathjax.settings', 'mathjax_use_cdn'), FALSE);
+    $this->assertEqual(config_get('mathjax.settings', 'mathjax_config_string'), $custom);
+    $this->assertTrue(strpos(config_get('mathjax.settings', 'mathjax_cdn_url'), 'TeX-AMS_HTML,Safe') !== FALSE);
+    // Re-running must preserve the migrated values.
+    mathjax_update_7002();
+    $this->assertEqual(config_get('mathjax.settings', 'mathjax_config_string'), $custom);
+    $this->backdropGet('<front>');
+    $this->assertRaw($custom . mathjax_safe_config());
   }
 
 }
